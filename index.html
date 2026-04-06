@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SQLiteLab - 本地数据库浏览器</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:-apple-system,'Segoe UI',sans-serif;background:#0f0f1a;color:#e2e8f0;min-height:100vh;}
+.app{display:grid;grid-template-columns:260px 1fr;height:100vh;}
+.sidebar{background:#1e1e2e;border-right:1px solid #2d2d44;display:flex;flex-direction:column;}
+.sidebar-header{padding:14px;border-bottom:1px solid #2d2d44;font-weight:600;}
+.db-info{padding:12px;border-bottom:1px solid #2d2d44;}
+.db-info h4{font-size:12px;color:#8b949e;margin-bottom:4px;}
+.db-info .name{font-size:14px;}
+.table-list{flex:1;overflow-y:auto;padding:8px;}
+.table-item{padding:10px 14px;border-radius:6px;cursor:pointer;margin:2px 0;display:flex;align-items:center;gap:10px;transition:all 0.15s;}
+.table-item:hover{background:#2d2d44;}
+.table-item.active{background:#3b82f633;border:1px solid #3b82f6;}
+.table-icon{color:#f59e0b;}
+.table-name{flex:1;font-size:13px;}
+.table-count{font-size:11px;color:#64748b;}
+.main{display:flex;flex-direction:column;background:#0f0f1a;}
+.toolbar{height:44px;background:#1e1e2e;border-bottom:1px solid #2d2d44;display:flex;align-items:center;padding:0 16px;gap:12px;}
+.toolbar input{flex:1;background:#0f0f1a;border:1px solid #2d2d44;border-radius:6px;color:#e2e8f0;padding:8px 12px;font-family:'Courier New',monospace;font-size:13px;}
+.toolbar input:focus{outline:none;border-color:#3b82f6;}
+.content{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+.data-grid{flex:1;overflow:auto;}
+table{width:100%;border-collapse:collapse;font-size:13px;}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid #2d2d44;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis;}
+th{background:#1e1e2e;position:sticky;top:0;font-weight:600;color:#8b949e;}
+tr:hover td{background:#1a1a24;}
+td.null{color:#64748b;font-style:italic;}
+.status-bar{height:36px;background:#1e1e2e;border-top:1px solid #2d2d44;display:flex;align-items:center;padding:0 16px;font-size:12px;color:#64748b;gap:16px;}
+.btn{padding:6px 14px;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:500;transition:all 0.2s;}
+.btn-primary{background:#3b82f6;color:#fff;}
+.btn-primary:hover{background:#2563eb;}
+.btn-secondary{background:#2d2d44;color:#e2e8f0;border:1px solid #3d3d5c;}
+.btn-secondary:hover{background:#3d3d5c;}
+.tabs{display:flex;background:#1e1e2e;border-bottom:1px solid #2d2d44;}
+.tab{padding:10px 20px;cursor:pointer;font-size:13px;color:#8b949e;border-bottom:2px solid transparent;}
+.tab:hover{color:#e2e8f0;}
+.tab.active{color:#3b82f6;border-bottom-color:#3b82f6;}
+.query-area{flex:1;display:none;flex-direction:column;}
+.query-area.show{display:flex;}
+.query-editor{flex:1;background:#0f0f1a;border:none;color:#e2e8f0;padding:16px;font-family:'Courier New',monospace;font-size:14px;resize:none;}
+.query-editor:focus{outline:none;}
+.empty-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#64748b;}
+.empty-state .icon{font-size:4em;margin-bottom:16px;}
+.empty-state h3{font-size:1.2em;margin-bottom:8px;}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="sidebar">
+    <div class="sidebar-header">📊 SQLiteLab</div>
+    <div class="db-info">
+      <h4>当前数据库</h4>
+      <div class="name" id="db-name">demo.db (内存)</div>
+    </div>
+    <div class="table-list" id="table-list"></div>
+    <div style="padding:12px;border-top:1px solid #2d2d44">
+      <button class="btn btn-secondary" style="width:100%" onclick="exportCSV()">📥 导出CSV</button>
+    </div>
+  </div>
+  
+  <div class="main">
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab('data')">数据浏览</div>
+      <div class="tab" onclick="switchTab('query')">SQL查询</div>
+      <div class="tab" onclick="switchTab('schema')">表结构</div>
+    </div>
+    
+    <div class="toolbar">
+      <input type="text" id="search" placeholder="搜索..." oninput="searchData()">
+      <button class="btn btn-primary" onclick="refresh()">🔄 刷新</button>
+      <button class="btn btn-secondary" onclick="insertRow()">+ 新增</button>
+    </div>
+    
+    <div class="content">
+      <div class="data-grid" id="data-grid"></div>
+      <div class="query-area" id="query-area">
+        <textarea class="query-editor" id="query-editor" placeholder="输入 SQL 查询...">SELECT * FROM users LIMIT 10;</textarea>
+        <div style="padding:12px;background:#1e1e2e;border-top:1px solid #2d2d44">
+          <button class="btn btn-primary" onclick="runQuery()">▶ 执行</button>
+          <span id="query-time" style="margin-left:12px;font-size:12px;color:#64748b"></span>
+        </div>
+      </div>
+    </div>
+    
+    <div class="status-bar">
+      <span>表: <strong id="current-table">-</strong></span>
+      <span>行数: <strong id="row-count">0</strong></span>
+      <span>列数: <strong id="col-count">0</strong></span>
+    </div>
+  </div>
+</div>
+
+<script>
+// Demo data (in-memory simulation)
+const demoDB = {
+  users: [
+    { id: 1, name: '张三', email: 'zhangsan@example.com', age: 28, city: '北京', created: '2024-01-15' },
+    { id: 2, name: '李四', email: 'lisi@example.com', age: 32, city: '上海', created: '2024-02-20' },
+    { id: 3, name: '王五', email: 'wangwu@example.com', age: 25, city: '广州', created: '2024-03-10' },
+    { id: 4, name: '赵六', email: 'zhaoliu@example.com', age: 35, city: '深圳', created: '2024-03-25' },
+    { id: 5, name: '钱七', email: 'qianqi@example.com', age: 29, city: '杭州', created: '2024-04-01' },
+  ],
+  products: [
+    { id: 1, name: 'iPhone 15', price: 5999, stock: 100, category: '手机', status: 'active' },
+    { id: 2, name: 'MacBook Pro', price: 12999, stock: 50, category: '电脑', status: 'active' },
+    { id: 3, name: 'AirPods Pro', price: 1999, stock: 200, category: '配件', status: 'active' },
+    { id: 4, name: 'iPad Air', price: 4799, stock: 80, category: '平板', status: 'active' },
+    { id: 5, name: 'Apple Watch', price: 2999, stock: 120, category: '穿戴', status: 'inactive' },
+  ],
+  orders: [
+    { id: 1, user_id: 1, product_id: 1, quantity: 1, total: 5999, status: 'completed', date: '2024-03-01' },
+    { id: 2, user_id: 2, product_id: 2, quantity: 1, total: 12999, status: 'pending', date: '2024-03-02' },
+    { id: 3, user_id: 3, product_id: 3, quantity: 2, total: 3998, status: 'completed', date: '2024-03-03' },
+    { id: 4, user_id: 1, product_id: 4, quantity: 1, total: 4799, status: 'shipped', date: '2024-03-04' },
+    { id: 5, user_id: 4, product_id: 1, quantity: 1, total: 5999, status: 'completed', date: '2024-03-05' },
+  ]
+};
+
+let currentTable = 'users';
+let currentData = [];
+
+function renderTableList() {
+  const list = document.getElementById('table-list');
+  list.innerHTML = Object.entries(demoDB).map(([name, data]) => `
+    <div class="table-item ${currentTable === name ? 'active' : ''}" onclick="selectTable('${name}')">
+      <span class="table-icon">📋</span>
+      <span class="table-name">${name}</span>
+      <span class="table-count">${data.length}</span>
+    </div>
+  `).join('');
+}
+
+function selectTable(name) {
+  currentTable = name;
+  currentData = [...demoDB[name]];
+  renderTableList();
+  renderData();
+  document.getElementById('current-table').textContent = name;
+}
+
+function renderData() {
+  const grid = document.getElementById('data-grid');
+  
+  if (currentData.length === 0) {
+    grid.innerHTML = '<div class="empty-state"><div class="icon">📭</div><h3>暂无数据</h3><p>点击"新增"添加数据</p></div>';
+    document.getElementById('row-count').textContent = 0;
+    document.getElementById('col-count').textContent = 0;
+    return;
+  }
+  
+  const columns = Object.keys(currentData[0]);
+  
+  let html = '<table><thead><tr>';
+  html += columns.map(c => `<th>${c}</th>`).join('');
+  html += '</tr></thead><tbody>';
+  
+  currentData.forEach(row => {
+    html += '<tr>';
+    columns.forEach(col => {
+      const val = row[col];
+      html += `<td class="${val === null || val === undefined ? 'null' : ''}">${val === null ? 'NULL' : val}</td>`;
+    });
+    html += '</tr>';
+  });
+  
+  html += '</tbody></table>';
+  grid.innerHTML = html;
+  
+  document.getElementById('row-count').textContent = currentData.length;
+  document.getElementById('col-count').textContent = columns.length;
+}
+
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((t, i) => {
+    t.classList.toggle('active', ['data', 'query', 'schema'][i] === name);
+  });
+  
+  document.getElementById('data-grid').style.display = name === 'data' || name === 'schema' ? 'block' : 'none';
+  document.getElementById('query-area').classList.toggle('show', name === 'query');
+}
+
+function searchData() {
+  const query = document.getElementById('search').value.toLowerCase();
+  if (!query) {
+    currentData = [...demoDB[currentTable]];
+  } else {
+    currentData = demoDB[currentTable].filter(row => 
+      Object.values(row).some(v => String(v).toLowerCase().includes(query))
+    );
+  }
+  renderData();
+}
+
+function refresh() {
+  currentData = [...demoDB[currentTable]];
+  renderData();
+}
+
+function insertRow() {
+  alert('新增功能演示 - 实际使用需要连接真实数据库');
+}
+
+function runQuery() {
+  const sql = document.getElementById('query-editor').value.trim();
+  document.getElementById('query-time').textContent = '执行中...';
+  
+  setTimeout(() => {
+    // Simple SQL simulation
+    const match = sql.match(/SELECT \* FROM (\w+)/i);
+    if (match && demoDB[match[1]]) {
+      currentData = [...demoDB[match[1]]];
+      renderData();
+      document.getElementById('query-time').textContent = `执行成功，返回 ${currentData.length} 行`;
+    } else {
+      document.getElementById('query-time').textContent = 'SQL 解析错误（演示模式）';
+    }
+  }, 100);
+}
+
+function exportCSV() {
+  if (currentData.length === 0) return;
+  
+  const columns = Object.keys(currentData[0]);
+  const csv = [
+    columns.join(','),
+    ...currentData.map(row => columns.map(c => row[c]).join(','))
+  ].join('\n');
+  
+  const blob = new Blob([csv], {type: 'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${currentTable}.csv`;
+  a.click();
+}
+
+// Init
+selectTable('users');
+</script>
+</body>
+</html>
